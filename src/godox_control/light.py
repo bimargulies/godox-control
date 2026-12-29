@@ -17,13 +17,36 @@ CONFIG_DIR = Path.home() / ".config" / "godox-control"
 MESH_STATE = CONFIG_DIR / "mesh_state.json"
 
 # The LE300Bi (model 00AD, LK8720 radio, C1 MCU): 2800-6500 K, 11 effects (newer
-# frame), fan modes 0-4.
+# frame, symbols 5-16), fan modes 0/1/3/4 (the light rejects 2 and maps 4 to 2).
 CCT_MIN = 2800
 CCT_MAX = 6500
-EFFECT_COUNT = 11
 EFFECT_VERSION = 1
-FAN_MODES = (0, 1, 2, 3, 4)
 DEFAULT_CCT = 5600
+
+#: The 11 effects the LE300Bi ships, as (symbol, name).
+EFFECT_SYMBOLS = (5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16)
+EFFECT_NAMES = {
+    5: "Flash Light",
+    6: "Lightning",
+    7: "Cloudy",
+    8: "Broken Bulb",
+    9: "TV",
+    10: "Candle",
+    11: "Fire",
+    12: "Firework",
+    13: "Explosion",
+    14: "Welding",
+    16: "SOS",
+}
+
+#: The fan modes the LE300Bi ships, as (mode, name).
+FAN_MODES = (0, 1, 3, 4)
+FAN_NAMES = {
+    0: "Silent",
+    1: "Automatic",
+    3: "High",
+    4: "Medium",
+}
 
 
 class LightError(Exception):
@@ -39,7 +62,9 @@ class GodoxLight:
         self._controller: GodoxController | None = None
         self._lock = asyncio.Lock()
         self._focus = False
-        self._saved_brightness: float | None = None
+        self._focus_saved: float | None = None
+        self._standby = False
+        self._standby_saved: float | None = None
         self._brightness = 100.0
         self._cct = DEFAULT_CCT
 
@@ -49,7 +74,9 @@ class GodoxLight:
         if self._controller is not None:
             return
         if not self.state_path.exists():
-            raise LightError(f"no mesh state at {self.state_path} — run 'godox-control provision' first")
+            raise LightError(
+                f"no mesh state at {self.state_path} — run 'godox-control provision' first"
+            )
         controller = GodoxController(self.address, self.state_path)
         try:
             await controller.connect()
@@ -84,6 +111,10 @@ class GodoxLight:
         return self._focus
 
     @property
+    def standby(self) -> bool:
+        return self._standby
+
+    @property
     def brightness(self) -> float:
         return self._brightness
 
@@ -105,12 +136,15 @@ class GodoxLight:
             return resp
 
     def state(self) -> dict:
-        """What the app shows: the tracked state plus the Focus flag."""
+        """What the app shows: the tracked state plus the Focus/Standby flags."""
         return {
             "focus": self._focus,
+            "standby": self._standby,
             "brightness": round(self._brightness, 1),
             "cct": self._cct,
-            "saved_brightness": self._saved_brightness,
+            "saved_brightness": self._focus_saved
+            if self._focus
+            else self._standby_saved,
         }
 
     # -- commands ----------------------------------------------------------
@@ -152,8 +186,10 @@ class GodoxLight:
     async def set_effect(self, symbol: int, speed: int | None = None) -> None:
         """Run an effect; ``symbol`` 0 puts the light back in colour-temperature mode."""
         symbol = int(symbol)
-        if not 0 <= symbol <= EFFECT_COUNT:
-            raise ValueError(f"effect must be 0-{EFFECT_COUNT}, got {symbol!r}")
+        if symbol != 0 and symbol not in EFFECT_NAMES:
+            raise ValueError(
+                f"effect must be 0 or one of {sorted(EFFECT_NAMES)}, got {symbol!r}"
+            )
         async with self._lock:
             if symbol == 0:
                 # Colour-temperature mode: the F0 frame clears any running effect.
@@ -180,11 +216,36 @@ class GodoxLight:
 
     # -- Focus -------------------------------------------------------------
 
+    # -- Focus / Standby ----------------------------------------------------
+
+    async def _restore_focus_unlocked(self) -> None:
+        if self._focus_saved is None:
+            return
+        self._focus = False
+        brightness = self._focus_saved
+        self._focus_saved = None
+        self._brightness = brightness
+        await self._require().set_params(
+            brightness=brightness, cct=self._cct, min_kelvin=CCT_MIN, max_kelvin=CCT_MAX
+        )
+
+    async def _restore_standby_unlocked(self) -> None:
+        if self._standby_saved is None:
+            return
+        self._standby = False
+        brightness = self._standby_saved
+        self._standby_saved = None
+        self._brightness = brightness
+        await self._require().set_params(
+            brightness=brightness, cct=self._cct, min_kelvin=CCT_MIN, max_kelvin=CCT_MAX
+        )
+
     async def focus_on(self) -> None:
         """Boost the light to 100 % for focusing, saving the level before."""
         async with self._lock:
+            await self._restore_standby_unlocked()
             self._focus = True
-            self._saved_brightness = self._brightness
+            self._focus_saved = self._brightness
             self._brightness = 100.0
             await self._require().set_params(
                 brightness=100.0, cct=self._cct, min_kelvin=CCT_MIN, max_kelvin=CCT_MAX
@@ -194,14 +255,21 @@ class GodoxLight:
         """Restore the level before Focus. No-op if Focus was never on."""
         async with self._lock:
             self._focus = False
-            if self._saved_brightness is None:
-                return
-            brightness = self._saved_brightness
-            self._saved_brightness = None
-            self._brightness = brightness
+            await self._restore_focus_unlocked()
+
+    async def standby_on(self) -> None:
+        """Standby: the light goes off (brightness 0), the fan keeps running, the level is remembered."""
+        async with self._lock:
+            await self._restore_focus_unlocked()
+            self._standby = True
+            self._standby_saved = self._brightness
+            self._brightness = 0.0
             await self._require().set_params(
-                brightness=brightness,
-                cct=self._cct,
-                min_kelvin=CCT_MIN,
-                max_kelvin=CCT_MAX,
+                brightness=0.0, cct=self._cct, min_kelvin=CCT_MIN, max_kelvin=CCT_MAX
             )
+
+    async def standby_off(self) -> None:
+        """Restore the level before Standby. No-op if Standby was never on."""
+        async with self._lock:
+            self._standby = False
+            await self._restore_standby_unlocked()

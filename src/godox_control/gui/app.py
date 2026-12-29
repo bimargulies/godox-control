@@ -25,8 +25,9 @@ from PySide6.QtWidgets import (
 from ..light import (
     CCT_MAX,
     CCT_MIN,
-    EFFECT_COUNT,
+    EFFECT_NAMES,
     FAN_MODES,
+    FAN_NAMES,
     GodoxLight,
     LightError,
 )
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
         self.light = GodoxLight("")  # the address is set on start
         self.state = model.load_file()
         self.focus_boosted = False  # Focus is on (the light is at 100 % for it)
+        self.standby_on = False  # Standby is on (the light is at 0 % for it)
         self.focus_server: FocusServer | None = None
         self._write_generation = 0
         self._build()
@@ -105,9 +107,12 @@ class MainWindow(QMainWindow):
         effect_layout.setContentsMargins(6, 6, 6, 6)
         self.effect_group = QButtonGroup(self)
         self.effect_buttons: dict[int, QPushButton] = {}
-        for symbol in range(EFFECT_COUNT + 1):
+        for symbol in (0, *EFFECT_NAMES):
             text = "Off" if symbol == 0 else str(symbol)
             button = _segment(text, 34)
+            button.setToolTip(
+                "Colour temperature" if symbol == 0 else EFFECT_NAMES[symbol]
+            )
             self.effect_group.addButton(button)
             button.clicked.connect(
                 lambda _checked=False, s=symbol: self._effect_changed(s)
@@ -125,6 +130,7 @@ class MainWindow(QMainWindow):
         self.fan_buttons: dict[int, QPushButton] = {}
         for mode in FAN_MODES:
             button = _segment(str(mode), 34)
+            button.setToolTip(FAN_NAMES[mode])
             self.fan_group.addButton(button)
             button.clicked.connect(lambda _checked=False, m=mode: self._fan_changed(m))
             fan_layout.addWidget(button)
@@ -164,6 +170,9 @@ class MainWindow(QMainWindow):
         menu.addAction(quit_action)
 
     def _refresh(self) -> None:
+        # The window shows what the light is actually doing.
+        self.state.brightness = self.light.brightness
+        self.state.cct = self.light.cct
         self.brightness_slider.blockSignals(True)
         self.brightness_slider.setValue(round(self.state.brightness))
         self.brightness_slider.blockSignals(False)
@@ -214,6 +223,8 @@ class MainWindow(QMainWindow):
             except LightError as exc:
                 return False, str(exc)
             self.focus_boosted = True
+            self.standby_on = False
+            self.standby_button.setText("Standby")
             self._refresh()
             self.focus_button.setText("Back to normal")
             return True, "Focus on: the light is at 100 %"
@@ -255,6 +266,8 @@ class MainWindow(QMainWindow):
             else:
                 await self.light.focus_on()
                 self.focus_boosted = True
+                self.standby_on = False
+                self.standby_button.setText("Standby")
                 self.focus_button.setText("Back to normal")
                 self._say("Focus on: the light is at 100 %")
         except LightError as exc:
@@ -267,11 +280,20 @@ class MainWindow(QMainWindow):
 
     async def _standby(self) -> None:
         try:
-            await self.light.power_off()
+            if self.standby_on:
+                await self.light.standby_off()
+                self.standby_on = False
+                self.standby_button.setText("Standby")
+                self._say("light back on")
+            else:
+                await self.light.standby_on()
+                self.standby_on = True
+                self.standby_button.setText("Resume")
+                self._say("standby: light off, fan on")
         except LightError as exc:
             self._set_status(f"standby failed: {exc}", ok=False)
             return
-        self._say("standby")
+        self._refresh()
 
     def _brightness_changed(self, value: int) -> None:
         self.brightness_label.setText(f"{value}%")
@@ -342,6 +364,11 @@ class MainWindow(QMainWindow):
         try:
             if self.focus_boosted:
                 await self.light.focus_off()
+        except LightError:
+            pass
+        try:
+            if self.standby_on:
+                await self.light.standby_off()
         except LightError:
             pass
         try:
