@@ -5,7 +5,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-from godox_mesh_bt.scanner import scan
+from godox_mesh_bt.scanner import is_mesh_node, scan
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QIcon
 from PySide6.QtWidgets import (
@@ -364,7 +364,7 @@ async def _pick_address(requested: str | None) -> str | None:
     if requested:
         return requested
     devices = await scan(timeout=5.0)
-    godox = [d for d in devices if d.likely_godox]
+    godox = [d for d in devices if is_mesh_node(d)]
     if len(godox) == 1:
         return godox[0].address
     return None

@@ -11,7 +11,7 @@ from pathlib import Path
 from godox_mesh_bt import GodoxController, MeshState, StatusTimeout
 from godox_mesh_bt.config_session import ConfigSession
 from godox_mesh_bt.provisioning import ProvisioningSession
-from godox_mesh_bt.scanner import scan, scan_unprovisioned
+from godox_mesh_bt.scanner import is_mesh_node, scan, scan_unprovisioned
 from godox_mesh_bt.state import resolve_mesh_state_path
 
 CONFIG_DIR = Path.home() / ".config" / "godox-control"
@@ -28,7 +28,7 @@ def _print_state(state: MeshState) -> None:
 
 async def _scan() -> list[str]:
     devices = await scan(timeout=5.0)
-    godox = [d for d in devices if d.likely_godox]
+    godox = [d for d in devices if is_mesh_node(d)]
     if not godox:
         print("No Godox light found in range.")
         return []
@@ -84,7 +84,7 @@ async def _state(args: argparse.Namespace) -> None:
     address = args.address
     if not address:
         devices = await scan(timeout=5.0)
-        godox = [d for d in devices if d.likely_godox]
+        godox = [d for d in devices if is_mesh_node(d)]
         if len(godox) == 1:
             address = godox[0].address
     if not address:
