@@ -1,0 +1,42 @@
+[project]
+name = "godox-control"
+version = "0.1.0"
+description = "Control a Godox LE300Bi (and other Godox Bluetooth Mesh lights) from macOS"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Benson Margulies", email = "bimargulies@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "godox-mesh-bt @ git+https://github.com/binary-person/ha-godox-mesh",
+    "pyyaml>=6.0.3",
+]
+
+[project.scripts]
+godox-control = "godox_control:main"
+godox-gui = "godox_control.gui:main"
+
+[project.optional-dependencies]
+gui = [
+    "pyobjc-framework-cocoa>=10 ; sys_platform == 'darwin'",
+    "pyside6-essentials>=6.8",
+    "qasync>=0.27",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.23,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.0",
+    "ruff>=0.17.5",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
