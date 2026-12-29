@@ -12,7 +12,6 @@ from godox_mesh_bt import GodoxController, MeshState, StatusTimeout
 from godox_mesh_bt.config_session import ConfigSession
 from godox_mesh_bt.provisioning import ProvisioningSession
 from godox_mesh_bt.scanner import is_mesh_node, scan, scan_unprovisioned
-from godox_mesh_bt.state import resolve_mesh_state_path
 
 CONFIG_DIR = Path.home() / ".config" / "godox-control"
 MESH_STATE = CONFIG_DIR / "mesh_state.json"
@@ -74,9 +73,9 @@ async def _provision(args: argparse.Namespace) -> None:
 
 
 async def _state(args: argparse.Namespace) -> None:
-    state_path = resolve_mesh_state_path(args.state)
-    if state_path is None:
-        print(f"No mesh state at {MESH_STATE}. Run 'godox-control provision' first.")
+    state_path = Path(args.state).expanduser() if args.state else MESH_STATE
+    if not state_path.exists():
+        print(f"No mesh state at {state_path}. Run 'godox-control provision' first.")
         return
     state = MeshState.load(state_path)
     print(f"State file: {state_path}")

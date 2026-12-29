@@ -48,6 +48,8 @@ class GodoxLight:
     async def connect(self) -> None:
         if self._controller is not None:
             return
+        if not self.state_path.exists():
+            raise LightError(f"no mesh state at {self.state_path} — run 'godox-control provision' first")
         controller = GodoxController(self.address, self.state_path)
         try:
             await controller.connect()
