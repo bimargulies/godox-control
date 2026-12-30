@@ -135,6 +135,16 @@ class GodoxLight:
                 self._cct = resp.cct
             return resp
 
+    def sync_flags(self, brightness: float) -> None:
+        """Sync the Focus/Standby flags with the light's actual brightness (e.g. after a panel change)."""
+        actual = float(brightness)
+        if abs(actual - 100.0) > 1.0:
+            self._focus = False
+            self._focus_saved = None
+        if abs(actual - 0.0) > 1.0:
+            self._standby = False
+            self._standby_saved = None
+
     def state(self) -> dict:
         """What the app shows: the tracked state plus the Focus/Standby flags."""
         return {

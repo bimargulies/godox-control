@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 from godox_mesh_bt.scanner import is_mesh_node, scan
@@ -56,6 +57,9 @@ class MainWindow(QMainWindow):
         self.state = model.load_file()
         self.focus_boosted = False  # Focus is on (the light is at 100 % for it)
         self.standby_on = False  # Standby is on (the light is at 0 % for it)
+        self._closing = False
+        self._refresh_timer: QTimer | None = None
+        self._last_write_at = 0.0
         self.focus_server: FocusServer | None = None
         self._write_generation = 0
         self._build()
@@ -204,8 +208,46 @@ class MainWindow(QMainWindow):
         if resp is not None:
             self.state.brightness = self.light.brightness
             self.state.cct = self.light.cct
+        self._start_refresh_timer()
         self._refresh()
         self._say("connected" if resp is not None else "connected (state unknown)")
+
+    def _start_refresh_timer(self) -> None:
+        """Poll the light so the window shows what the light is actually doing."""
+        timer = QTimer(self)
+        timer.setInterval(2000)
+        timer.timeout.connect(self._poll_state)
+        timer.start()
+        self._refresh_timer = timer
+
+    def _poll_state(self) -> None:
+        if self._closing:
+            return
+        asyncio.ensure_future(self._poll_state_async())
+
+    async def _poll_state_async(self) -> None:
+        tracked = self.light.brightness
+        try:
+            resp = await self.light.refresh()
+        except LightError:
+            self._set_status("not connected", ok=False)
+            return
+        if resp is None:
+            return
+        actual = round(resp.brightness, 1)
+        # The light was changed by hand (not via the window): the Focus/Standby
+        # flags are stale and must follow the light.
+        if abs(actual - tracked) > 1.0 and time.monotonic() - self._last_write_at > 2.5:
+            self.light.sync_flags(actual)
+            self.focus_boosted = self.light.focus
+            self.standby_on = self.light.standby
+            self.focus_button.setText(
+                "Back to normal" if self.focus_boosted else "Focus (100 %)"
+            )
+            self.standby_button.setText("Resume" if self.standby_on else "Standby")
+        self.state.brightness = self.light.brightness
+        self.state.cct = self.light.cct
+        self._refresh()
 
     # -- Focus server (the camera app talks to this) --------------------------
 
@@ -217,6 +259,7 @@ class MainWindow(QMainWindow):
             self._say("another Godox window is already taking Focus requests")
 
     async def _focus_handler(self, on: bool) -> tuple[bool, str]:
+        self._last_write_at = time.monotonic()
         if on:
             try:
                 await self.light.focus_on()
@@ -257,6 +300,7 @@ class MainWindow(QMainWindow):
         asyncio.ensure_future(self._toggle_focus_async())
 
     async def _toggle_focus_async(self) -> None:
+        self._last_write_at = time.monotonic()
         try:
             if self.focus_boosted:
                 await self.light.focus_off()
@@ -279,6 +323,7 @@ class MainWindow(QMainWindow):
         asyncio.ensure_future(self._standby())
 
     async def _standby(self) -> None:
+        self._last_write_at = time.monotonic()
         try:
             if self.standby_on:
                 await self.light.standby_off()
@@ -320,6 +365,7 @@ class MainWindow(QMainWindow):
     def _schedule_write(self) -> None:
         # Coalesce slider writes: only the latest value goes to the light.
         self._write_generation += 1
+        self._last_write_at = time.monotonic()
         generation = self._write_generation
         QTimer.singleShot(150, lambda: self._write_now(generation))
 
@@ -355,26 +401,34 @@ class MainWindow(QMainWindow):
         self._say("saved")
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        asyncio.ensure_future(self._shutdown())
+        if self._closing:
+            event.accept()
+            return
         event.ignore()
+        self._closing = True
+        if self._refresh_timer is not None:
+            self._refresh_timer.stop()
 
-    async def _shutdown(self) -> None:
-        if self.focus_server is not None:
-            await self.focus_server.close()
-        try:
-            if self.focus_boosted:
-                await self.light.focus_off()
-        except LightError:
-            pass
-        try:
-            if self.standby_on:
-                await self.light.standby_off()
-        except LightError:
-            pass
-        try:
-            await self.light.disconnect()
-        finally:
-            self.close()
+        async def shutdown() -> None:
+            # Undo Focus first, so standby leaves boost as the user had it.
+            if self.focus_server is not None:
+                await self.focus_server.close()
+            try:
+                if self.focus_boosted:
+                    await self.light.focus_off()
+            except LightError:
+                pass
+            try:
+                if self.standby_on:
+                    await self.light.standby_off()
+            except LightError:
+                pass
+            try:
+                await self.light.disconnect()
+            finally:
+                self.close()
+
+        asyncio.ensure_future(shutdown())
 
 
 def _name_mac_app(name: str) -> None:
