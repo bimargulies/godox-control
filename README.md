@@ -25,6 +25,23 @@ uv sync --extra gui
 uv run godox-gui
 ```
 
+### The app bundle
+
+To open the window from Finder or the Dock, build a small app from a clone of
+the repository:
+
+```sh
+uv sync --extra gui
+scripts/make-app.sh            # creates ~/Applications/Godox.app
+```
+
+Double-click it (or drag it to the Dock). The first time, macOS asks whether
+Godox may use Bluetooth: allow it. The app runs the code in that clone, so
+rebuild it after moving the clone, and run `uv sync --extra gui` again after
+pulling changes. Errors go to `~/Library/Logs/godox.log`.
+
+`scripts/restart-app.sh` quits the app cleanly and opens it again.
+
 `godox-control state` prints what the light is doing; `godox-control scan`
 finds it; `godox-control provision` sets up a factory-reset light.
 
