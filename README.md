@@ -31,14 +31,17 @@ To open the window from Finder or the Dock, build a small app from a clone of
 the repository:
 
 ```sh
-uv sync --extra gui
 scripts/make-app.sh            # creates ~/Applications/Godox.app
 ```
 
 Double-click it (or drag it to the Dock). The first time, macOS asks whether
-Godox may use Bluetooth: allow it. The app runs the code in that clone, so
-rebuild it after moving the clone, and run `uv sync --extra gui` again after
-pulling changes. Errors go to `~/Library/Logs/godox.log`.
+Godox may use Bluetooth: allow it.
+
+The bundle is **self-contained**: it carries its own copy of the venv, installed
+non-editable and without dev packages, so it does not depend on this clone at
+all — it keeps working after the clone is moved or deleted. `scripts/make-app.sh`
+re-syncs the venv, builds the bundle into `~/Applications`, and ad-hoc-signs it;
+rebuild it after pulling changes. Errors go to `~/Library/Logs/godox.log`.
 
 `scripts/restart-app.sh` quits the app cleanly and opens it again.
 
